@@ -52,7 +52,7 @@ def _key_vendor(spec: str) -> str | None:
     """The vendor whose key a spec needs (None = no key needed)."""
     vendor, rest = split_spec(spec)
     if vendor in {"local", "heuristic", "none", "fake", "ollama", "lmstudio", "vllm", "openai-compatible",
-                  "chatgpt", "codex"}:
+                  "chatgpt", "codex", "claude-code", "claude-plan"}:
         return None
     if vendor == "structured":
         return _key_vendor(rest)
@@ -381,6 +381,30 @@ def chatgpt_plan_check(cfg: Config, find=None, status=None) -> tuple[str, str | 
     return line, fix
 
 
+def claude_plan_check(cfg: Config, find=None, status=None) -> tuple[str, str | None]:
+    """(status line, fix or None) for "Use my Claude plan". Runs only
+    `claude auth status` and reports its category, never the account."""
+    from .providers import claude_plan
+
+    claude = (find or claude_plan.find_claude)(cfg)
+    selected = split_spec(cfg.provider)[0] in ("claude-code", "claude-plan")
+    if not claude:
+        if issue := claude_plan.ownership_issue():
+            return "Claude Code CLI not found (ownership checks unavailable)", issue if selected else None
+        return ("Claude Code CLI not found (optional: lets Freefall use your Claude plan, provider claude-code:)",
+                claude_plan.INSTALL_HINT if selected else None)
+    state = (status or claude_plan.login_status)(claude)
+    words = {"subscription": "signed in with a Claude plan",
+             "api-key": "signed in with an API key or cloud provider (not a Claude plan)",
+             "signed-out": "not signed in", "unknown": "sign-in state unknown"}[state]
+    line = f"Claude Code CLI at {claude}, {words}" + (
+        "; selected" if selected else "; use it with --provider claude-code:haiku")
+    fix = None
+    if selected and state in ("signed-out", "unknown"):
+        fix = f"The Claude plan is selected but the Claude Code CLI is {words}. {claude_plan.SIGN_IN_HINT}"
+    return line, fix
+
+
 def _port_open(host: str, port: int) -> bool:
     import socket
 
@@ -433,15 +457,21 @@ def cmd_doctor(args) -> int:
     print(f"Pointer lane: {point_line}")
     plan_line, plan_fix = chatgpt_plan_check(cfg)
     print(f"ChatGPT plan: {plan_line}")
+    claude_line, claude_fix = claude_plan_check(cfg)
+    print(f"Claude plan: {claude_line}")
     keys = {v for v in KEY_ENV_FOR if cfg.api_key(v)}
     up = {v for v, s in local if s.startswith("reachable")}
     if "signed in with ChatGPT" in plan_line:
         up.add("chatgpt")  # the user's ChatGPT plan is a usable model with no key
+    if "signed in with a Claude plan" in claude_line:
+        up.add("claude-code")
     fixes = doctor_fixes(perms, keys, up, cfg, _host_app())
     if point_fix:
         fixes.append(point_fix)
     if plan_fix:
         fixes.append(plan_fix)
+    if claude_fix:
+        fixes.append(claude_fix)
     for note in doctor_notes(cfg):
         print(f"\nNote: {note}")
     if not fixes:
