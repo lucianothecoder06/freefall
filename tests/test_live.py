@@ -349,3 +349,27 @@ def test_make_backend_specs():
         assert "unknown live provider" in str(exc)
     else:
         raise AssertionError
+
+
+def test_live_without_a_key_turns_live_off_and_keeps_the_session(monkeypatch):
+    class WS:
+        def __init__(self):
+            self.sent = []
+
+        async def send(self, m):
+            self.sent.append(m)
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+
+    async def run():
+        s, _ = local_session()
+        s.ws, s.local = WS(), False
+        await s.receive(json.dumps({"type": "live.start", "data": {"provider": "gemini:gemini-live"}}))
+        events = [json.loads(m) for m in s.ws.sent if isinstance(m, str)]
+        return s.live, [e for e in events if e["type"] == "live.state"]
+
+    live, states = asyncio.run(run())
+    assert live is None
+    assert states and states[-1]["data"]["on"] is False
+    assert "key" in states[-1]["data"]["error"].lower()

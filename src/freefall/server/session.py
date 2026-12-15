@@ -587,7 +587,13 @@ class Session:
         if self.live is not None or self.guard_tripped():
             return
         cfg = self.cfg
-        backend = make_backend(provider or cfg.live_provider, cfg, silence_ms=cfg.live_silence_ms)
+        spec = provider or cfg.live_provider
+        try:
+            backend = make_backend(spec, cfg, silence_ms=cfg.live_silence_ms)
+        except Exception as exc:
+            # A missing key or bad spec turns Live off; it must not drop the session.
+            await self.emit("live.state", on=False, provider=str(spec), error=str(exc)[:200])
+            return
         grounder = None
         if cfg.grounder:
             try:
@@ -603,7 +609,7 @@ class Session:
         except Exception:
             await backend.close()
             await self.emit("live.state", on=False, provider=backend.name, error="cannot start the live session")
-            raise ValueError("live session failed to start")
+            return
         self.live = agent
         self.audio.clear()
         await self.emit("live.state", on=True, provider=backend.name, fps=backend.max_fps, audio_rate=24000)
